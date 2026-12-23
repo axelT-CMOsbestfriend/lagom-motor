@@ -24,3 +24,13 @@ test("kvoten tar slut och kan räknas tillbaka", async () => {
   await refundQuota(record.id);
   assert.equal((await findKey(key))!.used, 0);
 });
+
+test("samtidiga beställningar räknas alla och går aldrig över kvoten", async () => {
+  const { createKey, findKey, consumeQuota, refundQuota } = await import("../../lib/agent/keys");
+  const { key, record } = await createKey("Samtidiga", 5);
+  const results = await Promise.all(Array.from({ length: 8 }, () => consumeQuota(record)));
+  assert.equal(results.filter(Boolean).length, 5);
+  assert.equal((await findKey(key))!.used, 5);
+  await Promise.all([refundQuota(record.id), refundQuota(record.id)]);
+  assert.equal((await findKey(key))!.used, 3);
+});

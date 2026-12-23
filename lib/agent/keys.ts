@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getDoc, putDoc } from "../db";
+import { getDoc, putDoc, updateDoc } from "../db";
 
 // API-nycklar för agenter som beställer av Lagom HQ. Bara hashen
 // sparas, så en läckt databas avslöjar inga nycklar. Hashen är också
@@ -42,18 +42,17 @@ export async function findKey(rawKey: string): Promise<ApiKey | null> {
   return record && !record.revokedAt ? record : null;
 }
 
-// Läser om nyckeln innan den räknar, så att ett gammalt objekt inte skriver
-// över en senare förbrukning. Två exakt samtidiga beställningar kan ändå
-// båda gå igenom, vilket är godtagbart för en kvot på ett tjugotal.
+// Räknar på den senaste versionen av nyckeln, så att samtidiga beställningar
+// varken tappar bort varandras förbrukning eller går över kvoten.
 export async function consumeQuota(key: ApiKey): Promise<boolean> {
-  const current = await getDoc<ApiKey>(COLLECTION, key.id);
-  if (!current || current.revokedAt || current.used >= current.quota) return false;
-  await putDoc(COLLECTION, current.id, { ...current, used: current.used + 1 });
-  return true;
+  const updated = await updateDoc<ApiKey>(COLLECTION, key.id, (current) =>
+    current.revokedAt || current.used >= current.quota ? null : { ...current, used: current.used + 1 }
+  );
+  return updated !== null;
 }
 
 export async function refundQuota(keyId: string): Promise<void> {
-  const current = await getDoc<ApiKey>(COLLECTION, keyId);
-  if (!current || current.used === 0) return;
-  await putDoc(COLLECTION, keyId, { ...current, used: current.used - 1 });
+  await updateDoc<ApiKey>(COLLECTION, keyId, (current) =>
+    current.used === 0 ? null : { ...current, used: current.used - 1 }
+  );
 }
