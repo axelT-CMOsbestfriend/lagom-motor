@@ -9,7 +9,7 @@ import { getAnalysis, saveAnalysis } from "../store";
 import type { AnalysisRecord, HealthCheck } from "../types";
 import { friendlyError } from "../errors";
 import { refundQuota } from "./keys";
-import { getOrder, markStale, saveOrder, type Order, type ServiceId } from "./orders";
+import { closeFailedOrder, getOrder, markStale, saveOrder, type Order, type ServiceId } from "./orders";
 
 // Lagom HQ tjänster: vad de heter, vad de kräver och hur de körs.
 // En order är ett färdigt resultat som kunden betalar för, inte timmar.
@@ -153,7 +153,9 @@ export async function runOrder(orderId: string): Promise<void> {
     console.error(`Order ${order.id} (${order.service}) misslyckades:`, err);
     order.status = "error";
     order.error = `${friendlyError(err)} ${REFUNDED}`;
-    await refundQuota(order.apiKeyId);
+    order.finishedAt = new Date().toISOString();
+    if (await closeFailedOrder(order)) await refundQuota(order.apiKeyId);
+    return;
   }
   order.finishedAt = new Date().toISOString();
   await saveOrder(order);
@@ -177,8 +179,7 @@ async function syncHealthCheck(order: Order): Promise<Order> {
       error: `${friendlyError(new Error(record.error ?? ""))} ${REFUNDED}`,
       finishedAt: new Date().toISOString(),
     };
-    await saveOrder(failed);
-    await refundQuota(order.apiKeyId);
+    if (await closeFailedOrder(failed)) await refundQuota(order.apiKeyId);
     return failed;
   }
   return order;
@@ -192,8 +193,7 @@ export async function settleOrder(order: Order): Promise<Order> {
   const settled = markStale(synced);
   if (settled.status === synced.status) return synced;
   settled.error = `${settled.error} ${REFUNDED}`;
-  await saveOrder(settled);
-  await refundQuota(settled.apiKeyId);
+  if (await closeFailedOrder(settled)) await refundQuota(settled.apiKeyId);
   return settled;
 }
 

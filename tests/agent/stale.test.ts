@@ -60,3 +60,19 @@ test("ett hälsokoll följer sin analys: klar ger resultat, fel ger återbetalni
   assert.doesNotMatch(failed.error!, /x-api-key/);
   assert.equal((await findKey(key))!.used, 1);
 });
+
+test("två samtidiga frågor om en misslyckad order räknar tillbaka en gång", async () => {
+  const { createKey, findKey, consumeQuota } = await import("../../lib/agent/keys");
+  const { createOrder, getOrder, saveOrder } = await import("../../lib/agent/orders");
+  const { settleOrder } = await import("../../lib/agent/services");
+
+  const { key, record } = await createKey("Dubbelfrågan", 5);
+  await consumeQuota(record);
+  await consumeQuota(record);
+  const order = await createOrder(record.id, "seo_audit", {});
+  const old = new Date(Date.now() - 11 * 60 * 1000).toISOString();
+  await saveOrder({ ...order, status: "running", createdAt: old, startedAt: old });
+  const stored = (await getOrder(order.id))!;
+  await Promise.all([settleOrder(stored), settleOrder(stored)]);
+  assert.equal((await findKey(key))!.used, 1);
+});

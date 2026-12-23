@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getDoc, putDoc } from "../db";
+import { getDoc, putDoc, updateDoc } from "../db";
 
 export type ServiceId = "health_check" | "media_plan" | "seo_audit";
 export type OrderStatus = "queued" | "running" | "done" | "error";
@@ -52,6 +52,15 @@ export async function getOrder(id: string): Promise<Order | null> {
 
 export async function saveOrder(order: Order): Promise<void> {
   await putDoc(COLLECTION, order.id, order);
+}
+
+// Avslutar en order som misslyckats. Returnerar true bara för det anrop som
+// faktiskt avslutade den, så att kvoten räknas tillbaka en enda gång.
+export async function closeFailedOrder(failed: Order): Promise<boolean> {
+  const closed = await updateDoc<Order>(COLLECTION, failed.id, (current) =>
+    current.status === "queued" || current.status === "running" ? failed : null
+  );
+  return closed !== null;
 }
 
 // Ett bakgrundsjobb som dödats av plattformen hinner aldrig skriva sitt
