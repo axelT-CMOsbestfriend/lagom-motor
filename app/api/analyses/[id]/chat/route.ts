@@ -1,5 +1,8 @@
 import { CHAT_FREE_QUESTION_LIMIT, chatWithCmo } from "@/lib/claude";
-import { getAnalysis, logEvent } from "@/lib/store";
+import { friendlyError } from "@/lib/errors";
+import { parseChat, readJson } from "@/lib/input";
+import { limited } from "@/lib/rate-limit";
+import { getAnalysis, logEvent, returnChatQuestion, takeChatQuestion } from "@/lib/store";
 
 export async function POST(
   request: Request,
@@ -14,15 +17,16 @@ export async function POST(
     );
   }
 
-  const body = await request.json();
-  const messages: { role: "user" | "assistant"; content: string }[] =
-    Array.isArray(body?.messages) ? body.messages : [];
-  const userQuestions = messages.filter((m) => m.role === "user").length;
-
-  if (userQuestions === 0) {
-    return Response.json({ error: "Ingen fråga skickades" }, { status: 400 });
+  const messages = parseChat((await readJson(request)).messages);
+  if (!messages) {
+    return Response.json({ error: "Ingen giltig fråga skickades" }, { status: 400 });
   }
-  if (userQuestions > CHAT_FREE_QUESTION_LIMIT) {
+  const denied = await limited(request, "chat");
+  if (denied) return denied;
+
+  // Räknas på servern, eftersom historiken från webbläsaren går att ändra
+  const used = await takeChatQuestion(id, CHAT_FREE_QUESTION_LIMIT);
+  if (used === null) {
     return Response.json(
       {
         error: "free_limit_reached",
@@ -36,14 +40,10 @@ export async function POST(
   try {
     const reply = await chatWithCmo(record, messages);
     await logEvent("chat_question_asked", id);
-    return Response.json({
-      reply,
-      questionsLeft: CHAT_FREE_QUESTION_LIMIT - userQuestions,
-    });
+    return Response.json({ reply, questionsLeft: CHAT_FREE_QUESTION_LIMIT - used });
   } catch (err) {
-    return Response.json(
-      { error: err instanceof Error ? err.message : "Okänt fel" },
-      { status: 500 }
-    );
+    console.error(`Chatten för ${id} misslyckades:`, err);
+    await returnChatQuestion(id);
+    return Response.json({ error: friendlyError(err) }, { status: 500 });
   }
 }

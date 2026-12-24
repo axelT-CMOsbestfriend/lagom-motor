@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { assertPublicUrl, safeFetch, type Fetcher } from "./safe-fetch";
 import type { CrawlResult, CrawledPage } from "./types";
 
 // Webbläsarlik UA – många sajter (WAF:ar) blockerar allt som ser ut som en bot,
@@ -46,6 +47,7 @@ export function normalizeUrl(input: string): string {
     ? trimmed
     : `https://${trimmed}`;
   const url = new URL(withProto);
+  assertPublicUrl(url);
   return url.toString();
 }
 
@@ -70,28 +72,28 @@ async function readLimited(res: Response, url: string): Promise<string> {
 }
 
 // Hämtar en sida och returnerar också adressen efter eventuella omdirigeringar
-export async function fetchPage(url: string): Promise<{ html: string; finalUrl: string }> {
+export async function fetchPage(url: string, fetcher?: Fetcher): Promise<{ html: string; finalUrl: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PAGE_TIMEOUT_MS);
   try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" },
-      redirect: "follow",
-      signal: controller.signal,
-    });
+    const { res, finalUrl } = await safeFetch(
+      url,
+      { headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" }, signal: controller.signal },
+      fetcher
+    );
     if (!res.ok) throw new Error(`HTTP ${res.status} för ${url}`);
     const contentType = res.headers.get("content-type") ?? "";
     if (!contentType.includes("html") && !contentType.includes("xml") && !contentType.includes("text/plain")) {
       throw new Error(`Oväntad content-type (${contentType}) för ${url}`);
     }
-    return { html: await readLimited(res, url), finalUrl: res.url || url };
+    return { html: await readLimited(res, url), finalUrl };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchHtml(url: string): Promise<string> {
-  return (await fetchPage(url)).html;
+async function fetchHtml(url: string, fetcher?: Fetcher): Promise<string> {
+  return (await fetchPage(url, fetcher)).html;
 }
 
 // Typerna i sajtens JSON-LD, t.ex. "Organization" och "LocalBusiness"
@@ -199,10 +201,10 @@ const sameHost = (u: string, base: URL) => {
 };
 
 // Sitemaps listade i robots.txt, plus de vanliga standardadresserna
-async function sitemapCandidates(baseUrl: URL): Promise<string[]> {
+async function sitemapCandidates(baseUrl: URL, fetcher?: Fetcher): Promise<string[]> {
   const found: string[] = [];
   try {
-    const robots = await fetchHtml(new URL("/robots.txt", baseUrl).toString());
+    const robots = await fetchHtml(new URL("/robots.txt", baseUrl).toString(), fetcher);
     for (const line of robots.split(/\r?\n/)) {
       const m = line.match(/^\s*sitemap:\s*(\S+)/i);
       if (m) found.push(m[1]);
@@ -217,16 +219,16 @@ async function sitemapCandidates(baseUrl: URL): Promise<string[]> {
 }
 
 // Läser både vanliga sitemaps och sitemap-index (t.ex. WordPress och Yoast)
-export async function urlsFromSitemap(baseUrl: URL): Promise<string[]> {
-  for (const candidate of await sitemapCandidates(baseUrl)) {
+export async function urlsFromSitemap(baseUrl: URL, fetcher?: Fetcher): Promise<string[]> {
+  for (const candidate of await sitemapCandidates(baseUrl, fetcher)) {
     try {
-      const xml = await fetchHtml(candidate);
+      const xml = await fetchHtml(candidate, fetcher);
       const $ = cheerio.load(xml, { xmlMode: true });
       let urls = $("url > loc").map((_, el) => $(el).text().trim()).get();
       const children = $("sitemap > loc").map((_, el) => $(el).text().trim()).get();
       for (const child of children.slice(0, 3)) {
         try {
-          const $c = cheerio.load(await fetchHtml(child), { xmlMode: true });
+          const $c = cheerio.load(await fetchHtml(child, fetcher), { xmlMode: true });
           urls = urls.concat($c("url > loc").map((_, el) => $c(el).text().trim()).get());
         } catch {
           // En trasig undersitemap stoppar inte resten
@@ -257,7 +259,7 @@ function rankCandidates(urls: string[], homepage: string): string[] {
   return scored.map((s) => s.url);
 }
 
-export async function crawlSite(inputUrl: string): Promise<CrawlResult> {
+export async function crawlSite(inputUrl: string, fetcher?: Fetcher): Promise<CrawlResult> {
   const requested = normalizeUrl(inputUrl);
   const errors: string[] = [];
 
@@ -266,7 +268,7 @@ export async function crawlSite(inputUrl: string): Promise<CrawlResult> {
   try {
     // Omdirigeringar (http→https, till www eller en ny domän) följs, och
     // resten av crawlen utgår från adressen sajten faktiskt landar på
-    const page = await fetchPage(requested);
+    const page = await fetchPage(requested, fetcher);
     homeHtml = page.html;
     homepage = page.finalUrl;
   } catch (err) {
@@ -281,7 +283,7 @@ export async function crawlSite(inputUrl: string): Promise<CrawlResult> {
   const pages: CrawledPage[] = [extractPage(homepage, homeHtml)];
   const { internal, social } = collectLinks(baseUrl, homeHtml);
 
-  const sitemapUrls = await urlsFromSitemap(baseUrl);
+  const sitemapUrls = await urlsFromSitemap(baseUrl, fetcher);
   const foundSitemap = sitemapUrls.length > 0;
 
   const candidates = rankCandidates(
@@ -290,7 +292,7 @@ export async function crawlSite(inputUrl: string): Promise<CrawlResult> {
   ).slice(0, MAX_PAGES - 1);
 
   const results = await Promise.allSettled(
-    candidates.map(async (url) => extractPage(url, await fetchHtml(url)))
+    candidates.map(async (url) => extractPage(url, await fetchHtml(url, fetcher)))
   );
   for (const [i, result] of results.entries()) {
     if (result.status === "fulfilled") {

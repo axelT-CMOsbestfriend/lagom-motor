@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { normalizeUrl } from "../crawler";
+import { MAX } from "../input";
 import { parseMediaPlanInput, type MediaPlanInput } from "../media/input";
 import { newMediaPlanRecord, runMediaPlan } from "../media/run";
 import type { MediaPlanRecord } from "../media/view";
@@ -62,6 +63,11 @@ export function validateInput(service: ServiceId, input: Record<string, unknown>
       return false;
     }
   };
+  const limits = { companyName: MAX.name, industry: MAX.name, location: MAX.name, websiteUrl: MAX.url, goal: MAX.goal };
+  for (const [field, max] of Object.entries(limits)) {
+    const value = input[field];
+    if (typeof value === "string" && value.length > max) return `${field} får vara högst ${max} tecken`;
+  }
   const text = (v: unknown) => typeof v === "string" && v.trim().length > 0;
   if (service === "health_check") {
     if (!text(input.companyName) || !text(input.goal)) return "companyName och goal krävs";
@@ -78,7 +84,7 @@ export function validateInput(service: ServiceId, input: Record<string, unknown>
 
 function newAnalysis(brief: AnalysisRecord["brief"]): AnalysisRecord {
   return {
-    id: crypto.randomUUID().slice(0, 8),
+    id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
     status: "pending",
     statusMessage: "Startar analysen…",
