@@ -51,6 +51,11 @@ Utan Supabase sparas allt som filer i `data/`. För att publicera:
 
 Motorn är byggd för Vercel. På Hobby-planen får ett serveranrop köra i 300 sekunder, därför delas långa jobb upp i flera anrop.
 
+## Skydd
+
+- **Bara publika adresser:** crawlern och konkurrentkollen vägrar interna adresser, även efter omdirigering ([lib/safe-fetch.ts](lib/safe-fetch.ts)). `ALLOW_PRIVATE_URLS=1` släpper igenom localhost vid lokal utveckling, aldrig i produktion.
+- **Anropsgränser:** webbappens API har tak per besökare och timme och ett gemensamt tak per dygn ([lib/rate-limit.ts](lib/rate-limit.ts)). Går räknaren inte att läsa släpps inget igenom.
+
 ## Tester
 
 ```bash

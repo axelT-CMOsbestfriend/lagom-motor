@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { getAnalysis, logEvent, saveAnalysis } from "@/lib/store";
 import { parseMediaPlanInput } from "@/lib/media/input";
 import { newMediaPlanRecord, runMediaPlan } from "@/lib/media/run";
+import { limited } from "@/lib/rate-limit";
 
 export async function POST(
   request: Request,
@@ -27,6 +28,9 @@ export async function POST(
   if (!parsed.ok) {
     return Response.json({ error: parsed.error }, { status: 400 });
   }
+
+  const denied = await limited(request, "mediaplan");
+  if (denied) return denied;
 
   record.mediaPlan = newMediaPlanRecord(parsed.input);
   await saveAnalysis(record);

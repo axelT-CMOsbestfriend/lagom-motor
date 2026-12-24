@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { getDoc, putDoc } from "./db";
+import { createDoc, getDoc, putDoc, updateDoc } from "./db";
 import type { AnalysisRecord, EventName, LoggedEvent } from "./types";
 
 export async function saveAnalysis(record: AnalysisRecord): Promise<void> {
@@ -29,4 +29,19 @@ export async function logEvent(
   } catch (err) {
     console.error("Kunde inte logga event:", err);
   }
+}
+
+// Hur många av de kostnadsfria chattfrågorna en analys har använt. Returnerar
+// antalet efter den här frågan, eller null när de är slut.
+export async function takeChatQuestion(analysisId: string, limit: number): Promise<number | null> {
+  await createDoc("chat_usage", analysisId, { used: 0 });
+  const updated = await updateDoc<{ used: number }>("chat_usage", analysisId, (c) =>
+    c.used >= limit ? null : { used: c.used + 1 }
+  );
+  return updated?.used ?? null;
+}
+
+// En fråga som inte fick något svar ska inte räknas
+export async function returnChatQuestion(analysisId: string): Promise<void> {
+  await updateDoc<{ used: number }>("chat_usage", analysisId, (c) => (c.used > 0 ? { used: c.used - 1 } : null));
 }

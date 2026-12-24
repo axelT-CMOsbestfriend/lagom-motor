@@ -45,6 +45,25 @@ export async function putDoc<T>(collection: string, id: string, data: T): Promis
   await fs.rename(tmp, file);
 }
 
+// Sparar dokumentet bara om det inte redan finns, även vid samtidiga anrop
+export async function createDoc<T>(collection: string, id: string, data: T): Promise<void> {
+  if (!isValidId(id)) throw new Error(`Ogiltigt id: ${id}`);
+  const db = supabase();
+  if (db) {
+    const { error } = await db
+      .from(TABLE)
+      .upsert(
+        { collection, id, data, updated_at: new Date().toISOString() },
+        { onConflict: "collection,id", ignoreDuplicates: true }
+      );
+    if (error) throw new Error(`Kunde inte spara ${collection}/${id}: ${error.message}`);
+    return;
+  }
+  await inFileQueue(filePath(collection, id), async () => {
+    if ((await getDoc(collection, id)) === null) await putDoc(collection, id, data);
+  });
+}
+
 export async function getDoc<T>(collection: string, id: string): Promise<T | null> {
   if (!isValidId(id)) return null;
   const db = supabase();
@@ -111,13 +130,16 @@ export async function updateDoc<T>(
 
 // Lokalt finns bara en serverprocess, så det räcker att ställa ändringarna i kö
 async function updateFile<T>(collection: string, id: string, change: (current: T) => T | null): Promise<T | null> {
-  const file = filePath(collection, id);
-  const run = (fileLocks.get(file) ?? Promise.resolve()).then(async () => {
+  return inFileQueue(filePath(collection, id), async () => {
     const current = await getDoc<T>(collection, id);
     const next = current === null ? null : change(current);
     if (next !== null) await putDoc(collection, id, next);
     return next;
   });
+}
+
+async function inFileQueue<R>(file: string, job: () => Promise<R>): Promise<R> {
+  const run = (fileLocks.get(file) ?? Promise.resolve()).then(job);
   const settled = run.catch(() => undefined);
   fileLocks.set(file, settled);
   try {

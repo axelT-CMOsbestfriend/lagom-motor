@@ -1,3 +1,4 @@
+import { safeFetch, type Fetcher } from "./safe-fetch";
 import { z } from "zod";
 import type { CompetitorResearch, CrawlResult, HealthCheck } from "./types";
 
@@ -54,13 +55,12 @@ export function hostOf(url: string): string | null {
   }
 }
 
-type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
-
-async function reachable(url: string, fetcher: Fetcher): Promise<boolean> {
+async function reachable(url: string, fetcher?: Fetcher): Promise<boolean> {
   const target = url.startsWith("http") ? url : `https://${url}`;
   for (const method of ["HEAD", "GET"]) {
     try {
-      const res = await fetcher(target, { method, redirect: "follow", signal: AbortSignal.timeout(8000) });
+      const { res } = await safeFetch(target, { method, signal: AbortSignal.timeout(8000) }, fetcher);
+      await res.body?.cancel();
       if (res.status < 400) return true;
       // Vissa sajter svarar 403/405 på HEAD men fungerar med GET
       if (method === "GET") return false;
@@ -76,7 +76,7 @@ async function reachable(url: string, fetcher: Fetcher): Promise<boolean> {
 export async function verifyCompetitors(
   research: CompetitorResearch,
   customerUrl: string,
-  fetcher: Fetcher = fetch
+  fetcher?: Fetcher
 ): Promise<{ research: CompetitorResearch; dropped: string[] }> {
   const customerHost = hostOf(customerUrl);
   const seen = new Set<string>();

@@ -5,6 +5,7 @@ import {
   parseHealthCheck,
   verifyCompetitors,
 } from "./verify";
+import type { ChatMessage } from "./input";
 import type {
   AnalysisRecord,
   Brief,
@@ -299,7 +300,7 @@ export function cmoSystemPrompt(record: AnalysisRecord): string {
 
 export async function chatWithCmo(
   record: AnalysisRecord,
-  messages: { role: "user" | "assistant"; content: string }[]
+  messages: ChatMessage[]
 ): Promise<string> {
   const client = getClient();
   const response = await client.messages.create({

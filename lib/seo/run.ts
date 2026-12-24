@@ -41,7 +41,7 @@ export interface SeoDeps {
 }
 
 const DEFAULT_DEPS: SeoDeps = {
-  crawl: crawlSite,
+  crawl: (url) => crawlSite(url),
   pageSpeed: fetchPageSpeed,
   aiVisibility: checkAiVisibility,
   keywords: suggestKeywords,

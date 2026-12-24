@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { crawlSite } from "./crawler";
 import { researchCompetitors, runHealthCheck } from "./claude";
+import { friendlyError } from "./errors";
 import { getAnalysis, saveAnalysis } from "./store";
 import type { AnalysisRecord } from "./types";
 
@@ -13,7 +14,7 @@ type Continue = (analysisId: string) => Promise<void>;
 async function fail(record: AnalysisRecord, err: unknown) {
   console.error(`Analys ${record.id} misslyckades:`, err);
   record.status = "error";
-  record.error = err instanceof Error ? err.message : String(err);
+  record.error = friendlyError(err);
   record.statusMessage = "Något gick fel";
   await saveAnalysis(record);
 }
@@ -21,8 +22,15 @@ async function fail(record: AnalysisRecord, err: unknown) {
 // Lösenordet för det interna anropet till steg 2. Det härleds från en hemlighet
 // som servern redan har, så ingen ny miljövariabel behövs.
 export function jobToken(): string {
-  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.ANTHROPIC_API_KEY ?? "lokal";
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.ANTHROPIC_API_KEY;
+  if (!secret) throw new Error("Kunde inte skapa jobbtoken: hemlighet saknas");
   return crypto.createHash("sha256").update(`lagom-jobb:${secret}`).digest("hex");
+}
+
+export function isJobToken(value: string | null): boolean {
+  const expected = Buffer.from(jobToken());
+  const given = Buffer.from(value ?? "");
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
 // På Vercel startar steg 2 i ett nytt serveranrop med egen tidsgräns. Lokalt
